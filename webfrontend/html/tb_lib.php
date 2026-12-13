@@ -3919,7 +3919,7 @@ function tb_mqtt_retain($thema)
 /**
  * Welche Lebenszeichen-Themen wuerden zurueckbehalten gesendet? Soll: keines.
  *
- * Fuer die Pruefzeile im Reiter Test (CLAUDE.md, Abschnitt 6: zu jeder Regel
+ * Fuer die Pruefzeile im Reiter Test (Hausregeln, Abschnitt 6: zu jeder Regel
  * das Werkzeug, das sie findet). Gefragt werden DIESELBEN zwei Funktionen,
  * die auch senden - tb_mqtt_lebenszeichen() und tb_mqtt_retain() -, keine
  * abgeschriebene Liste. Bis 0.9.17 haette die Zeile status/ok genannt.

@@ -873,7 +873,7 @@ if ($tb_post && isset($_POST['tb_zurueck'])) {
             if ($hm !== '') {
                 if ($ha === 'ok') { $h[] = tb_e($hm); } else { $tb_hinweise[] = tb_e($hm); }
             }
-            /* Den Pulse-Dienst nachziehen und sagen, was mit ihm geschah (CLAUDE.md Abschnitt 9, Bauliste K7).
+            /* Den Pulse-Dienst nachziehen und sagen, was mit ihm geschah (Hausregeln Abschnitt 9, Bauliste K7).
              * Gestartet wird ein stehender Dienst NICHT von selbst - das tut auch das Speichern nicht. */
             $dpid = tb_dienst_pid();
             if (!empty($neu['pulse_ein'])) {

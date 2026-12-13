@@ -201,7 +201,7 @@ function tb_pruefungen($voll = false)
 
     /* Die Marke einer laufenden Aktualisierung.
      *
-     * Zu jeder Regel gehoert das Werkzeug, das sie findet (CLAUDE.md,
+     * Zu jeder Regel gehoert das Werkzeug, das sie findet (Hausregeln,
      * Abschnitt 6). preupgrade.sh legt die Marke an, dienst.sh startet
      * nicht, solange sie gilt, postroot.sh entfernt sie. Bleibt sie nach
      * einer abgebrochenen Installation liegen, startet der Dienst bis zu

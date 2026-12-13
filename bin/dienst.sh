@@ -248,7 +248,7 @@ tb_waise() {
 #     nichts - unter Last kann ein fork scheitern -, rechnete die Schale mit
 #     einer leeren Zeichenkette, das Alter wuerde negativ, die Bedingung fiele
 #     durch, und der Dienst startete mitten in der Aktualisierung. Ein Schutz
-#     faellt geschlossen aus (CLAUDE.md, Abschnitt 4).
+#     faellt geschlossen aus (Hausregeln, Abschnitt 4).
 marke_gilt() {
     [ -f "$MARKE" ] || return 1
     local SEIT JETZT ALTER
