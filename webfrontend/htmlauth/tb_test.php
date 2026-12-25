@@ -335,7 +335,8 @@ function tb_pruefungen($voll = false)
         $zeilen[] = tb_pruefzeile(-1, tb_t('TEST.F_FORMULARE'), tb_t('TEST.A_NICHTS_GELESEN'));
     } else {
         $nform = preg_match_all('/<form\b[^>]*>/', $quelle);
-        $nfmt = substr_count($quelle, 'name="fmt"');
+        preg_match_all('/<form\b.*?<\/form>/s', $quelle, $je);
+        $nfmt = count(preg_grep('/name="fmt"/', $je[0]));
         $zeilen[] = tb_pruefzeile(($nform > 0 && $nform === $nfmt) ? 1 : 0,
             tb_t('TEST.F_FORMULARE'),
             sprintf(tb_t('TEST.A_FORMULARE'), $nfmt, $nform));
@@ -399,7 +400,7 @@ function tb_pruefungen($voll = false)
      * nachmisst, laeuft auseinander - bei Renault standen vier Stellen weit
      * Themen, die der Sendecode nie veroeffentlicht hat. */
     $themen = array_keys(tb_mqtt_themen());
-    $gesendet = array_map('strtolower', array_keys(tb_status_felder()));
+    $gesendet = array_map('strval', array_keys(tb_mqtt_paare(tb_werte())));
     /* Die Lebenszeichen kommen aus tb_mqtt_lebenszeichen() - der Funktion,
      * die sie WIRKLICH sendet -, nicht aus einer abgeschriebenen Liste.
      *
