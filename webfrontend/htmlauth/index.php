@@ -13,6 +13,9 @@
  * Kompatibel mit PHP 7.4 und PHP 8.x (LoxBerry 3.x/4.x).
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('regel' => 2, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Die Bibliothek liegt unter webfrontend/html/, weil Endpunkt und Dienste sie
@@ -72,6 +75,10 @@ $tb_war_post = $tb_post;
  * data/plugins/<ordner>/einmalmeldung.json (0600, hoechstens 120 s alt, NUR
  * beim GET gelesen und dabei geloescht - Regeln/04). Downloads (Vorlage,
  * Sicherung, Verlauf) liefern weiter unmittelbar ihre Datei. */
+$tb_sb = require __DIR__ . '/schaubild_linie.php';
+$tb_sb_felder = function ($fmt) { return '<input data-role="none" type="hidden" name="fmt" value="' . tb_e($fmt) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild">'; };
+if (!$tb_post) { schaubild_abruf($tb_sb, $tb_sb_felder(tb_formtoken())); }
+
 $tb_flash_datei = $tb_p['datadir'] . '/einmalmeldung.json';
 if (!$tb_post && is_file($tb_flash_datei)) {
     $tb_flash = tb_json_lesen($tb_flash_datei);
@@ -203,7 +210,7 @@ if ($tb_post) {
  * springt die Seite nach jedem Absenden zurueck auf Einstellungen, obwohl der
  * Reiter sichtbar und anklickbar ist. Der Reiter Test prueft die drei Stellen
  * (Liste, Leiste, Bereiche) seit 0.9.7 gegeneinander. */
-$tb_muster = '/^tab-(settings|fahrplan|mqtt|loxone|test|log)$/';
+$tb_muster = '/^tab-(settings|schaubild|fahrplan|mqtt|loxone|test|log)\z/';
 $tb_tab = 'tab-settings';
 if (isset($_POST['activetab']) && is_string($_POST['activetab'])
     && preg_match($tb_muster, (string) $_POST['activetab'])) {
@@ -231,6 +238,13 @@ if (isset($_POST['activetab']) && is_string($_POST['activetab'])
  * Handler samt Downloads, Umleitung (PRG), dann Laden, dann lbheader(),
  * dann HTML.
  * ================================================================== */
+/* ---------------- Schaubild (schaubild.php, schaubild_linie.php) ---------------- */
+if ($tb_post && isset($_POST['action']) && $_POST['action'] === 'schaubild') {
+    list($tb_sb_ok, $tb_sb_satz) = schaubild_absenden($tb_sb, $_POST);
+    if ($tb_sb_ok) { $tb_meldungen[] = tb_e($tb_sb_satz); } else { $tb_fehler[] = tb_e($tb_sb_satz); }
+    $tb_tab = 'tab-schaubild';
+}
+
 /* ---------------- Loxone-Vorlage herunterladen ---------------- */
 if ($tb_post && isset($_POST['vorlage'])) {
     list($tb_name, $tb_inhalt) = tb_vorlage();
@@ -921,7 +935,7 @@ if ($tb_post && sicherung_lade_eingang($_POST) !== '') {
         $tb_fehler[] = tb_e(sicherung_t('K_LADE_HAKEN_FEHLT', $tb_lb));
     } else {
         $tb_ld = tb_lade_roh();
-        $tb_lv = tb_config(false);
+        $tb_lv = tb_lade_verwendet();
         $tb_un = array();
         if ($tb_ld !== null) {
             list($tb_lneu, $tb_un) = sicherung_lade_uebernehmen_stand($tb_ld, $tb_lv, sicherung_lade_beanstandungen($tb_lb, $tb_ld, $tb_lv));
@@ -1034,7 +1048,14 @@ if ($tb_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -1220,6 +1241,7 @@ if ($tb_lh || $tb_lm) { ?>
      Bereiche gegeneinander. -->
 <div class="sm-tabs">
 	<a class="sm-tab<?= $tb_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings" href="index.php?form=settings"><?= tb_e(tb_t('REITER.EINSTELLUNGEN')) ?></a>
+	<a class="sm-tab<?= $tb_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild" href="index.php?form=schaubild"><?= tb_e(tb_t('SCHAUBILD.REITER')) ?></a>
 	<a class="sm-tab<?= $tb_tab === 'tab-fahrplan' ? ' sm-active' : '' ?>" data-ziel="tab-fahrplan" href="index.php?form=fahrplan"><?= tb_e(tb_t('REITER.FAHRPLAN')) ?></a>
 	<a class="sm-tab<?= $tb_tab === 'tab-mqtt' ? ' sm-active' : '' ?>"     data-ziel="tab-mqtt"     href="index.php?form=mqtt">MQTT</a>
 	<a class="sm-tab<?= $tb_tab === 'tab-loxone' ? ' sm-active' : '' ?>"   data-ziel="tab-loxone"   href="index.php?form=loxone"><?= tb_e(tb_t('REITER.LOXONE')) ?></a>
@@ -1450,6 +1472,11 @@ foreach ($tb_zahlfelder as $tb_f => $tb_a) { ?>
 </div>
 
 <!-- ================= Reiter: Fahrplaner ================= -->
+<div class="sm-seite<?= $tb_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= tb_e(tb_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($tb_sb, $tb_sb_felder($tb_fmt)) ?>
+</div>
+
 <div class="sm-seite<?= $tb_tab === 'tab-fahrplan' ? ' sm-active' : '' ?>" id="tab-fahrplan">
 
 <h2><?= tb_e(tb_t('FP.H_TITEL')) ?></h2>
@@ -2319,6 +2346,8 @@ function tb_bausteine()
 /* Die Zeilen, die etwas kosten, laufen nur, wenn dieser Reiter serverseitig
  * der offene ist - alle fuenf werden bei jedem Seitenaufbau mitgerendert. */
 $tb_zeilen = tb_pruefungen($tb_tab === 'tab-test');
+list($tb_sb_ok, $tb_sb_satz) = schaubild_pruefzeile($tb_sb);
+$tb_zeilen[] = tb_pruefzeile($tb_sb_ok ? 1 : 0, tb_e(tb_t('SCHAUBILD.PRUEFUNG')), tb_e($tb_sb_satz));
 foreach ($tb_zeilen as $tb_z) { ?>
 <tr><td style="text-align:center;"><?php
     if (isset($tb_z['uhr'])) { echo uhr_zeichen($tb_z['uhr']); }
@@ -2507,6 +2536,7 @@ if ($tb_svg !== '') { echo '<div class="sm-hinweis">' . $tb_svg . '</div>'; }
 	zeige('<?= tb_e($tb_tab) ?>');
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($tb_rahmen) {
     LBWeb::lbfooter();

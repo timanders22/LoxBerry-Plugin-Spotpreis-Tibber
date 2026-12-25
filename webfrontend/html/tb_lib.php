@@ -396,6 +396,7 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * Hausherrn 12.11.2026): Einstellungen sichern und zurueckspielen nach denselben Regeln wie in den
  * anderen Linien. Die Beschreibung dieser Linie steht in tb_sicherung_beschreibung(). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.9.51, Regeln/07)
 require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95), Abschrift von Werkzeuge/gemeinsam/uhrabgleich.php
 /* Gruppe 43 (0.9.33): die Anbieterregel fuer haus/strompreis und haus/speicher - gemeinsames Stueck, byte-gleich in
@@ -521,6 +522,7 @@ function tb_vorgaben()
         'ansage_fenster'   => 1,
         'ansage_stoerung'  => 1,
         'meldung'          => meld_vorgaben(tb_meld_anlaesse(), tb_meld_haken_vorgabe()),     // 0.9.51: Meldungen an SignalBot, ab Werk aus
+        'schaubild'        => schaubild_vorgaben(),
         /* Ansagezeit hh:mm (seit 0.9.28): ab Werk leer = immer. Ueber Mitternacht erlaubt
          * (22:00-06:00); beide oder keines, nicht gleich (tb_config_kreuzpruefen()). */
         'ansage_von'       => '',
@@ -927,12 +929,30 @@ function tb_lade_b($maskiert = true)
     return $b;
 }
 
+/** Der verwendete Stand mit dem Sprachblock, wie er im Betrieb gilt (ein ungueltiger als 'aus'). */
+function tb_lade_verwendet($cfg = null)
+{
+    if (!is_array($cfg)) { $cfg = tb_config(false); }
+    if (is_array($cfg) && array_key_exists('tts', $cfg)) { $cfg['tts'] = tb_tts($cfg); }
+    return $cfg;
+}
+
+/** Reiter Test: liegt das Entfernungsskript noch unter data/system/uninstall? array(1 ja | 0 fehlt | -1 nicht feststellbar, Satz). */
+function tb_pruef_entfernen($home = null)
+{
+    $o = ($home === null ? tb_lbhome() : (string) $home) . '/data/system/uninstall';
+    $f = $o . '/spotpreistibber';
+    if (is_file($f)) { return array(1, sprintf(tb_t('TEST.A_ENTFERNEN_OK'), $f)); }
+    if (!@is_dir($o) || !@is_readable($o)) { return array(-1, sprintf(tb_t('TEST.A_ENTFERNEN_UNLESBAR'), $o)); }
+    return array(0, sprintf(tb_t('TEST.A_ENTFERNEN_FEHLT'), $f));
+}
+
 /** Die Lade-Beanstandungen: rohe Dateiwerte gegen den verwendeten Stand ($cfg, sonst tb_config(false)). */
 function tb_lade_beanstandungen($cfg = null, $maskiert = true)
 {
     $d = tb_lade_roh();
     if ($d === null) { return array(); }
-    return sicherung_lade_beanstandungen(tb_lade_b($maskiert), $d, is_array($cfg) ? $cfg : tb_config(false));
+    return sicherung_lade_beanstandungen(tb_lade_b($maskiert), $d, tb_lade_verwendet($cfg));
 }
 
 /** Vor dem Schreiben: jedes beanstandete Feld, das $cfg nicht geaendert hat, bekommt seinen Dateiwert zurueck. */
@@ -940,7 +960,7 @@ function tb_lade_behalten(array $cfg)
 {
     $d = tb_lade_roh();
     if ($d === null) { return $cfg; }
-    $v = tb_config(false);
+    $v = tb_lade_verwendet();
     list($cfg, ) = sicherung_lade_behalten($cfg, $d, $v, sicherung_lade_beanstandungen(tb_lade_b(false), $d, $v));
     return $cfg;
 }
@@ -4286,7 +4306,7 @@ function tb_ansage_zeit(array $cfg, $jetzt)
     $von = (isset($cfg['ansage_von']) && is_string($cfg['ansage_von'])) ? trim($cfg['ansage_von']) : null;
     $bis = (isset($cfg['ansage_bis']) && is_string($cfg['ansage_bis'])) ? trim($cfg['ansage_bis']) : null;
     if ($von === '' && $bis === '') { return 1; }
-    $muster = '/^([01][0-9]|2[0-3]):([0-5][0-9])$/';
+    $muster = '/^([01][0-9]|2[0-3]):([0-5][0-9])\z/';
     if ($von === null || $bis === null || !preg_match($muster, $von, $a) || !preg_match($muster, $bis, $b)
         || $von === $bis) {
         return -1;
@@ -4482,8 +4502,8 @@ function tb_ansage_senden($jetzt = null)
 function tb_tts($cfg = null)
 {
     if (!is_array($cfg)) { $cfg = tb_config(); }
-    list($t) = ansage_vervollstaendigen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array(), 'aus');
-    return $t;
+    list($t) = ansage_unbekannte_verwerfen(isset($cfg['tts']) && is_array($cfg['tts']) ? $cfg['tts'] : array());
+    return ansage_block_oder_aus($t, tb_ansage_modi());
 }
 
 /** Ist die Sprachausgabe eingeschaltet? */
@@ -5039,6 +5059,7 @@ function tb_sicherung_beschreibung()
             },
             'wandeln' => function ($w) { $g = ''; return ansage_regeln_wert($w, $g); }),
         'meldung' => meld_sicherung_knoten(tb_meld_anlaesse(), tb_meld_k()),     // 0.9.51
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'tb_t')),
     );
     /* Dazu die Schluessel des Fahrplaners (seit 0.9.11): Schaltregeln, Hysterese, PV- und Speicherquelle und die
      * globalen Planerwerte (plan_global_vorgabe()). Eine Sicherung aus 0.9.7 bis 0.9.10 kennt sie nicht; bis 0.9.43

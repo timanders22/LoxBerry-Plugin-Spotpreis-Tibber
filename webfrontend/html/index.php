@@ -32,6 +32,8 @@
  * behaelt bei einem Strich den letzten Wert.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen();
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 require_once __DIR__ . '/tb_lib.php';
 header('Content-Type: text/plain; charset=utf-8');

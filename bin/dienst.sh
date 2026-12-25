@@ -76,7 +76,7 @@ tb_wurzel_suchen() {
     return 1
 }
 if [ -n "${LBHOMEDIR:-}" ] && [ -d "$LBHOMEDIR/config/plugins" ] \
-   && [ -d "$LBHOMEDIR/data/plugins" ]; then
+   && [ -d "$LBHOMEDIR/data/plugins" ] && [ -f "$LBHOMEDIR/config/system/general.json" ]; then
     WURZEL=$(cd "$LBHOMEDIR" && pwd -P)
 else
     WURZEL=$(tb_wurzel_suchen) || WURZEL=""
@@ -136,6 +136,8 @@ PCONFIG="$WURZEL/config/plugins/$PNAME"
 PID="$PDATA/pulse.pid"
 SOLL="$PDATA/soll_laufen"
 LOGDATEI="$PLOG/tibber.log"
+# In LOGDATEI schreibt nur das Programm selbst; seine Ausgabe geht in STARTLOG, bei jedem Start geleert.
+STARTLOG="$PLOG/tibber_start.log"
 # Das Dienstskript DER ANLAGE, nicht das neben dieser Datei. Sonst
 # verwaltete ein dienst.sh aus einem ausgepackten Archiv den Dienst des
 # Archivs, waehrend der Aufrufer mit LBHOMEDIR/LBPPLUGINDIR die Anlage
@@ -334,8 +336,6 @@ starten() {
         return 1
     fi
     touch "$SOLL"
-    # Ausgabe geht in die Logdatei. Das PHP-Skript protokolliert deshalb NICHT
-    # zusaetzlich nach stdout - sonst stuende jede Zeile doppelt darin.
     #
     # 9>&-: der Dienst erbt den Griff auf dienst.lock NICHT (Bauliste I8).
     # Bis 0.9.24 hielt der Dienst die Startsperre fuer immer: ging die
@@ -343,7 +343,8 @@ starten() {
     # startet gerade", zaehlte das als Erfolg und loeschte seinen
     # Rueckzugszaehler - zwei Protokollzeilen je Minute (Codepruefer Nr. 7,
     # Installerpruefer I8). Gemerkt: Sperre vererbt sich an Kinder.
-    nohup php "$SKRIPT" 9>&- >> "$LOGDATEI" 2>&1 &
+    : > "$STARTLOG"
+    nohup php "$SKRIPT" 9>&- >> "$STARTLOG" 2>&1 &
     echo $! > "$PID"
     sleep 1
     if laeuft; then
@@ -353,7 +354,7 @@ starten() {
         exec 9>&- 2>/dev/null
         return 0
     fi
-    echo "FEHLER: Start fehlgeschlagen - siehe $LOGDATEI"
+    echo "FEHLER: Start fehlgeschlagen - siehe $STARTLOG und $LOGDATEI"
     rm -f "$PID"
     exec 9>&- 2>/dev/null
     return 1

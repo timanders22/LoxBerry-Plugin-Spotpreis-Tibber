@@ -522,6 +522,9 @@ function tb_pruefungen($voll = false)
         }
     }
 
+    list($tb_est, $tb_etext) = tb_pruef_entfernen();
+    $zeilen[] = tb_pruefzeile($tb_est, tb_t('TEST.F_ENTFERNEN'), tb_e($tb_etext));
+
     /* --- Sprachausgabe (Nr. 36 b, seit 0.9.28) ---
      * Die Zeile des Moduls: Alexa-NG/Chromecast werden nur bei offenem Reiter
      * Test gefragt (selftest=1, spricht nicht), der Music Server nie. Dazu die

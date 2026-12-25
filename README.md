@@ -1,6 +1,6 @@
 # LoxBerry-Plugin: Spotpreis Tibber
 
-Version 0.9.53
+Version 0.9.54
 
 Holt die stündlichen Strompreise aus dem eigenen **Tibber-Konto**, dazu die
 Verbrauchshistorie samt Kosten und — mit einer **Tibber Pulse** — die
@@ -10,6 +10,17 @@ tokengeschützten HTTP-Endpunkt (der Weg der Baustein-Listen) oder über MQTT
 
 Reines PHP, kein venv, kein PEP-668-Umweg. Läuft mit PHP 7.4 und 8.x,
 LoxBerry 3.x und 4.
+
+## Neu in 0.9.54
+
+- Reiter *Test*: Eine neue Zeile prüft, ob das Entfernungsskript des Plugins noch da ist. LoxBerry löscht es mit, wenn das Plugin Spotpreis aWATTar entfernt wird; dann hilft es, Spotpreis Tibber in derselben Fassung noch einmal zu installieren.
+- Beim Start des Pulse-Dienstes wird seine Ausgabe in `tibber_start.log` festgehalten, bei jedem Start neu. Scheitert ein Start, steht dort der Grund.
+- **Berichtigt – ungültige Angaben zur Sprachausgabe:** Steht in der Konfigurationsdatei ein ungültiger Wert (etwa der Port 0 nach einer Bearbeitung von Hand), gilt die Ansage als ausgeschaltet. Bisher arbeitete das Plugin mit dem ungültigen Wert weiter. Der gelbe Kasten über den Reitern nennt das Feld und den Stand, der wirklich gilt.
+- Das Entfernungsskript und das Dienstskript erkennen das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- **Neuer Reiter „Schaubild“:** Er zeigt die Preise der nächsten Stunden, den Fahrplan der Schaltregeln und den eigenen Verbrauch der letzten 30 Tage; die Schwellen „günstig“ und „teuer“ und die Länge des günstigsten Fensters lassen sich dort ziehen und übernehmen. Schaltbefehle hat dieses Plugin nicht; das Schaubild ändert nur diese drei Einstellungen.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
 
 ## Neu in 0.9.53
 
@@ -560,7 +571,7 @@ den Fall, dass Tibber etwas nicht mitrechnet — er steht ab Werk auf 0.
   Phasenströme und -spannungen über eine dauerhafte WebSocket-Verbindung
 - **MQTT** über das LoxBerry-Gateway, **HTTP-Endpunkt** mit fünf Abfragen
 - Preisdiagramm für heute und morgen in der Oberfläche
-- Fünf Reiter: Einstellungen, MQTT, Einbindung in Loxone (Schritt für Schritt
+- Sieben Reiter: Einstellungen, Schaubild, Fahrplaner, MQTT, Einbindung in Loxone (Schritt für Schritt
   mit **fünf Seiten aus dem LoxBerry-Plugins Musterprojekt**, je mit Anleitung,
   Tabelle und Bild), Test, Logdateien
 - **Viertelstundenpreise.** Seit dem 01.10.2025 gibt es in Deutschland
