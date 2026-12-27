@@ -52,8 +52,8 @@ error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
  * unter /<name> der Pfad /webfrontend/html/plugins/bin/tb_lib.php ab der
  * Laufwerkswurzel, und was dort lag, lief als Bibliothek (in WSL gemessen,
  * Pruefung-Spotpreis-Tibber-0.9.19, Faelle C8 bis C10; Bauart
- * ZendureSolarFlow 0.9.26). bin/tb_cron.php, bin/tb_pulse.php und
- * bin/healthcheck tragen denselben Block. */
+ * ZendureSolarFlow 0.9.26). bin/tb_cron.php und
+ * bin/tb_pulse.php tragen denselben Block. */
 if (basename(dirname(__DIR__)) === 'plugins' && basename(dirname(dirname(__DIR__))) === 'bin') {
     $tb_kandidat = dirname(dirname(dirname(__DIR__))) . '/webfrontend/html/plugins/' . basename(__DIR__) . '/tb_lib.php';
 } else {

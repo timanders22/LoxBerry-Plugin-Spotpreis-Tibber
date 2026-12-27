@@ -50,6 +50,8 @@ if ($tb_p['home'] !== '' && is_file($tb_p['home'] . '/libs/phplib/loxberry_syste
     require_once $tb_p['home'] . '/libs/phplib/loxberry_web.php';
 }
 
+tb_token_heilen();
+
 $tb_meldungen = array();
 $tb_fehler = array();      // gesammelt, nicht ueberschrieben
 /* Die dritte Art (Bauliste O6, K2, K7): eine Lage, die der Bediener lesen

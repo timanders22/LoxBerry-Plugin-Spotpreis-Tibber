@@ -304,7 +304,7 @@ starten() {
     # diesem Start. Ohne die Ausnahme bliebe der Dienst bis zum naechsten
     # Waechterlauf aus.
     if [ "${TB_START_TROTZ_MARKE:-0}" != "1" ] && marke_gilt; then
-        echo "eine Aktualisierung dieses Plugins laeuft - der Dienst wird danach gestartet"
+        echo "Eine Aktualisierung dieses Plugins laeuft - jetzt wird nichts gestartet. Lief der Dienst vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
         return 0
     fi
     ordner_anlegen || return 1
@@ -336,6 +336,7 @@ starten() {
         return 1
     fi
     touch "$SOLL"
+    rm -f "$PDATA.upgrade_anfang/merker/"*
     #
     # 9>&-: der Dienst erbt den Griff auf dienst.lock NICHT (Bauliste I8).
     # Bis 0.9.24 hielt der Dienst die Startsperre fuer immer: ging die
@@ -429,6 +430,7 @@ waechter_lauf() {
 
 anhalten() {
     rm -f "$SOLL"
+    [ -n "${UPGD_LAEUFT:-}" ] || rm -f "$PDATA.upgrade_anfang/merker/"* "$PDATA.upgrade_daten/daten/soll_laufen" "$PDATA.lief_vorher"
     if ! laeuft; then
         TB_W=$(tb_waise)
         if [ -z "$TB_W" ]; then
@@ -458,7 +460,12 @@ anhalten() {
 case "$1" in
     start)   starten; RC=$?; [ "$RC" = 3 ] && exit 0; exit "$RC" ;;
     stop)    anhalten ;;
-    restart) anhalten; sleep 1; starten; RC=$?; [ "$RC" = 3 ] && exit 0; exit "$RC" ;;
+    restart)
+        if [ "${TB_START_TROTZ_MARKE:-0}" != "1" ] && marke_gilt; then
+            echo "Eine Aktualisierung dieses Plugins laeuft - der Dienst wurde nicht angefasst. Lief er vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
+            exit 0
+        fi
+        anhalten; sleep 1; starten; RC=$?; [ "$RC" = 3 ] && exit 0; exit "$RC" ;;
     status)
         if laeuft; then
             echo "laeuft $(cat "$PID")"

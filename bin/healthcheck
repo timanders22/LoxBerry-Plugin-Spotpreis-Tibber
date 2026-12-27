@@ -1,69 +1,39 @@
 #!/usr/bin/env php
 <?php
-/**
- * Spotpreis Tibber - Anschluss an den LoxBerry-Healthcheck (Form seit 0.9.33, Gruppe 43, nach Renault NG 2.1.20)
- *
- * sbin/healthcheck.pl ruft eine ausfuehrbare Datei bin/healthcheck des Plugins auf - einmal mit "title", einmal mit
- * "check" (Regeln/03 :73-78, Regeln/04 :809). Beide Antworten sind JSON:
- *   title -> {"desc":"Spotpreis Tibber"}
- *   check -> {"desc", "status", "result", "logfile"}; Status 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis.
- *
- * NUR LESEND: kein Netz, kein Broker, kein Abruf bei Tibber, keine Datei. Geurteilt wird ueber das ALTER
- * (Lebenszeichen des Minutenlaufs, letzter gelungener Abruf), nie ueber einen einzelnen Abruf - die Fakten sammelt
- * tb_gesund_fakten(), das Urteil faellt die reine Funktion tb_gesund_urteil() (beide in tb_lib.php):
- *   - kein Tibber-Token -> 6 "nicht eingerichtet" (eine Neuinstallation ist kein Fehler; bis 0.9.32: 3);
- *   - Lebenszeichen (data/plugins/<ordner>/zaehler) aelter als 10 min -> 3 (neu: der Minutenlauf steht);
- *   - letzter gelungener Abruf aelter als die Altersschranke -> 3 mit Fehlertext, sonst 4; noch nie -> 4;
- *   - Konfiguration nicht 0600 -> 4; Pulse soll laufen, laeuft nicht -> 4;
- *   - Gateway V2: Haken fehlen -> 4 mit Namen (Gateway V1: keine Aussage);
- *   - Anbieter haus/strompreis gescheitert (Broker, schweigender gewaehlter Anbieter) -> 4.
- * Aufruf wie LoxBerry: direkt, als loxberry, Eingabe aus /dev/null. Der Installer setzt bin/ 755. Diese Datei ist
- * PHP mit Shebang - nie mit /bin/bash aufrufen.
- */
-
+/* Einstieg fuer den LoxBerry-Healthcheck, in allen Linien byte-gleich (Stamm: Werkzeuge/gemeinsam/healthcheck).
+ * Linieneigen ist nur gesund_linie.php daneben; alles Weitere steht in gesund.php. */
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
+ini_set('log_errors', '0');
+ob_start();
 
-function tb_hc_ausgeben(array $felder)
-{
-    $json = json_encode($felder, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    if ($json === false) {
-        $json = '{"desc":"Spotpreis Tibber","status":3,"result":"Der Befund liess sich nicht als JSON verpacken."}';
+$gesund_plugin = basename(__DIR__);
+$gesund_wurzel = basename(dirname(__DIR__)) === 'plugins' ? dirname(dirname(dirname(__DIR__))) : '';
+$gesund_modul = '';
+foreach ($gesund_wurzel !== ''
+        ? array($gesund_wurzel . '/webfrontend/html/plugins/' . $gesund_plugin,
+                $gesund_wurzel . '/webfrontend/htmlauth/plugins/' . $gesund_plugin, __DIR__)
+        : array(dirname(__DIR__) . '/webfrontend/html', dirname(__DIR__) . '/webfrontend/htmlauth', __DIR__) as $gesund_ort) {
+    if (is_file($gesund_ort . '/gesund.php')) {
+        $gesund_modul = $gesund_ort . '/gesund.php';
+        break;
     }
-    echo $json . "\n";
 }
-
-$tb_was = isset($argv[1]) ? strtolower((string) $argv[1]) : 'check';
-if ($tb_was === 'title') {
-    tb_hc_ausgeben(array('desc' => 'Spotpreis Tibber'));
+if ($gesund_modul === '') {
+    $gesund_marke = $gesund_wurzel . '/data/plugins/' . $gesund_plugin . '.upgrade_laeuft';
+    $gesund_seit = $gesund_wurzel !== '' && is_file($gesund_marke) ? trim((string) file_get_contents($gesund_marke)) : '';
+    $gesund_seit = preg_match('/^[0-9]{1,12}\z/', $gesund_seit) ? time() - (int) $gesund_seit : -1;
+    $gesund_update = $gesund_seit >= 0 && $gesund_seit < 3600;
+    ob_end_clean();
+    echo json_encode(array('desc' => $gesund_plugin, 'status' => $gesund_update ? 6 : 3, 'result' => $gesund_update
+        ? 'Das Plugin wird gerade aktualisiert. / The plugin is being updated.'
+        : $gesund_plugin . ': Das Plugin ist unvollständig installiert (gesund.php fehlt). / The plugin is not completely installed.'), JSON_UNESCAPED_UNICODE) . "\n";
     exit(0);
 }
+require_once $gesund_modul;
 
-/* Die Bibliothek: welche Lage gilt, entscheidet der eigene Ablageort (wie bin/tb_cron.php). */
-if (basename(dirname(__DIR__)) === 'plugins' && basename(dirname(dirname(__DIR__))) === 'bin') {
-    $tb_kandidat = dirname(dirname(dirname(__DIR__))) . '/webfrontend/html/plugins/' . basename(__DIR__) . '/tb_lib.php';
-} else {
-    $tb_kandidat = dirname(__DIR__) . '/webfrontend/html/tb_lib.php';
+$gesund = gesund_beginn(__DIR__, isset($argv[1]) ? (string) $argv[1] : 'check');
+foreach ($gesund['laden'] as $gesund_datei) {
+    require_once $gesund_datei;
 }
-if (!is_file($tb_kandidat)) {
-    tb_hc_ausgeben(array('desc' => 'Spotpreis Tibber', 'status' => 3,
-        'result' => 'Die Bibliothek tb_lib.php wurde nicht gefunden - das Plugin ist unvollstaendig installiert.'));
-    exit(0);
-}
-require_once $tb_kandidat;
-
-$tb_hc_p = tb_paths();
-if ($tb_hc_p['home'] === '') {
-    tb_hc_ausgeben(array('desc' => 'Spotpreis Tibber', 'status' => 3,
-        'result' => 'Kein LoxBerry-Wurzelverzeichnis gefunden (ausgepacktes Archiv oder Pruefordner) - nichts geprueft.'));
-    exit(0);
-}
-
-list($tb_status, $tb_text) = tb_gesund_urteil(tb_gesund_fakten(tb_config(false)));
-tb_hc_ausgeben(array(
-    'desc'    => 'Spotpreis Tibber',
-    'status'  => (int) $tb_status,
-    'result'  => (string) $tb_text,
-    'logfile' => $tb_hc_p['log'],
-));
-exit(0);
+gesund_ende($gesund);

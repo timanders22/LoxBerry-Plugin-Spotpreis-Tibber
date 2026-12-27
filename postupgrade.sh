@@ -8,6 +8,11 @@
 #
 # Hier steht nur, was ein Upgrade ZUSAETZLICH braucht.
 
+# [upgrade_daten] Argumente des Installers festhalten und den Baustein laden; am Ende raeumt er den Stand
+# [upgrade_daten] fuer den Abbruchfall ab.
+UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
+[ -f "$(dirname "$0")/upgrade_daten.sh" ] && . "$(dirname "$0")/upgrade_daten.sh"
+
 ARGV3=$3
 ARGV5=$5
 PFOLDER="${ARGV3:-spotpreistibber}"
@@ -127,4 +132,6 @@ if [ "$ALT" = "1" ]; then
     echo "<INFO> loeschen und die Datei erneut einlesen. Ohne das lesen die"
     echo "<INFO> Felder ALTER und OK weiterhin den falschen Wert."
 fi
+# [upgrade_daten] Alles ist zurueckgespielt: den Stand fuer den Abbruchfall abraeumen.
+if command -v upgrade_daten_fertig >/dev/null 2>&1; then upgrade_daten_fertig "$UPGD_ORDNER" "$UPGD_WURZEL"; fi
 exit 0

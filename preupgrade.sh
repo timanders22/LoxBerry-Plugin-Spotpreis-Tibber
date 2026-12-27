@@ -14,6 +14,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 ARGV3=$3
 ARGV5=$5
@@ -243,13 +245,13 @@ fi
 # Zweitschrift gelegt (Bauliste I3). Bis 0.9.24 genuegte "nicht leer": eine
 # abgeschnittene tibber.json ueberschrieb die einzige gute Kopie, und
 # postinstall.sh spielte danach nichts zurueck (Installerpruefer, Fall C).
-# Rueckgabe 0 lesbar, 1 unlesbar, 2 nicht pruefbar (kein PHP).
+# Rueckgabe 0 lesbar, 1 unlesbar, 2 nicht pruefbar (kein PHP), 3 ohne Einstellungen ({} oder []).
 tb_json_lesbar() {
     command -v php >/dev/null 2>&1 || return 2
-    php -r '$d = json_decode((string) @file_get_contents($argv[1]), true); exit(is_array($d) ? 0 : 1);' \
+    php -r '$d = json_decode((string) @file_get_contents($argv[1]), true); exit(is_array($d) ? ($d ? 0 : 3) : 1);' \
         -- "$1" >/dev/null 2>&1
     tb_rc=$?
-    [ "$tb_rc" = 0 ] || [ "$tb_rc" = 1 ] || return 2
+    [ "$tb_rc" = 0 ] || [ "$tb_rc" = 1 ] || [ "$tb_rc" = 3 ] || return 2
     return "$tb_rc"
 }
 for PAAR in "tibber.json:.backup.json" "token.json:.backup.token.json"; do
@@ -261,6 +263,10 @@ for PAAR in "tibber.json:.backup.json" "token.json:.backup.token.json"; do
         if [ "$TB_L" = 1 ]; then
             echo "<WARNING> $(basename "$QUELLE") ist unlesbar und wurde NICHT gesichert - die bisherige"
             echo "<WARNING> Zweitschrift $(basename "$ZIEL") bleibt und wird nach dem Update zurueckgespielt."
+            continue
+        fi
+        if [ "$TB_L" = 3 ]; then
+            echo "<INFO> $(basename "$QUELLE") enthaelt keine Einstellungen und wurde nicht gesichert."
             continue
         fi
         if zs_hinlegen "$QUELLE" "$ZIEL"; then

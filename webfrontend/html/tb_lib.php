@@ -402,6 +402,7 @@ require_once __DIR__ . '/uhrabgleich.php';   // gemeinsames Uhrmodul (Frage 95),
 /* Gruppe 43 (0.9.33): die Anbieterregel fuer haus/strompreis und haus/speicher - gemeinsames Stueck, byte-gleich in
  * allen Anbieter-Linien (haus_anbieter.php, hanb_*(); nur reine Funktionen). Liegt neben dieser Datei. */
 require_once __DIR__ . '/haus_anbieter.php';
+require_once __DIR__ . '/gesund.php';
 
 /**
  * Anzahl der Schaltregeln.
@@ -704,7 +705,7 @@ function tb_config($erzeugen = true)
      * wieder, und das Protokoll meldete jedes Mal "es gilt wieder die
      * Zweitschrift" (Codepruefer Nr. 5). */
     $zweit_lesbar = tb_datei_json_lesbar($p['sicherung']);
-    if ($erzeugen && ($roh === '' || $roh === '{}' || $kaputt) && $zweit_lesbar) {
+    if ($erzeugen && (in_array($roh, array('', '{}', '[]'), true) || $kaputt) && $zweit_lesbar) {
         if (!is_dir($p['configdir'])) { @mkdir($p['configdir'], 0775, true); }
         if ($kaputt) {
             /* Die beschaedigte Datei wird beiseitegelegt, nicht ueberschrieben.
@@ -991,6 +992,23 @@ function tb_token_lesen()
 {
     $d = tb_json_lesen(tb_paths()['token']);
     return isset($d['token']) ? (string) $d['token'] : '';
+}
+
+/** Nur von der Oberflaeche: eine verlorene token.json aus ihrer Zweitschrift zurueckholen. Ein geloeschtes Token
+ *  steht als leerer Text in beiden Dateien und bleibt geloescht. */
+function tb_token_heilen()
+{
+    $p = tb_paths();
+    $d = tb_json_lesen($p['token']);
+    $z = tb_json_lesen($p['sicherungt']);
+    if ($d || !isset($z['token']) || !is_string($z['token']) || $z['token'] === '') { return; }
+    $roh = is_file($p['token']) ? trim((string) @file_get_contents($p['token'])) : '';
+    $ablage = $roh !== '' && json_decode($roh, true) === null ? tb_kaputt_beiseite($p['token']) : '';
+    if (!is_dir($p['configdir'])) { @mkdir($p['configdir'], 0775, true); }
+    if (tb_kopie_0600($p['sicherungt'], $p['token'])) {
+        tb_log('Die Datei token.json fehlte oder war unlesbar'
+            . ($ablage !== '' ? ' (beiseitegelegt als ' . basename($ablage) . ')' : '') . '; das Tibber-Token kam aus der Zweitschrift.');
+    }
 }
 
 function tb_token_speichern($token)
@@ -2005,6 +2023,13 @@ function tb_alter()
     return isset($s['ts']) ? max(0, time() - (int) $s['ts']) : -1;
 }
 
+/** Hat Tibber beim letzten Abruf die Anmeldung abgewiesen (tb_fehlertext(), HTTP 401/403)? */
+function tb_anmeldung_abgewiesen(array $st)
+{
+    return isset($st['fehler']) && is_string($st['fehler'])
+        && strpos($st['fehler'], 'Tibber hat die Anmeldung abgewiesen') === 0;
+}
+
 /** Alter der Pulse-Werte in Sekunden, oder -1. */
 function tb_live_alter()
 {
@@ -2031,12 +2056,21 @@ function tb_dienst_soll()
     return is_file(tb_paths()['datadir'] . '/soll_laufen') ? 1 : 0;
 }
 
+/** Unter der Update-Marke: der Satz fuer die Seite, sonst ''. */
+function tb_dienst_sperre($befehl = 'restart')
+{
+    $p = tb_paths();
+    return gesund_dienst_sperre($p['home'], $p['plugin'], $befehl);
+}
+
 /** $befehl ist 'start', 'stop' oder 'restart'. Rueckgabe: array(ok, Ausgabe) */
 function tb_dienst($befehl)
 {
     if (!in_array($befehl, array('start', 'stop', 'restart'), true)) {
         return array(0, 'Unbekannter Befehl.');
     }
+    $sperre = tb_dienst_sperre($befehl);
+    if ($sperre !== '') { return array(0, $sperre); }
     $skript = tb_paths()['bindir'] . '/dienst.sh';
     if (!is_file($skript)) {
         return array(0, 'dienst.sh nicht gefunden: ' . $skript);
@@ -3147,7 +3181,7 @@ function tb_mqtt_zustand()
     };
     return array(
         'gefunden'   => 1,
-        'autostart'  => in_array((string) $hol('Gatewayautostart', 'gatewayautostart'), array('1', 'true'), true) ? 1 : 0,
+        'autostart'  => gesund_autostart($hol('Gatewayautostart', 'gatewayautostart')) ? 1 : 0,
         /* Die FASSUNG des MQTT-Gateways, ab Werk 1. Sie entscheidet, was der
          * Anwender eintragen muss: unter V1 jedes Thema von Hand, ab V2
          * erscheint die Themengruppe von selbst in den Subscriptions.
@@ -4700,8 +4734,7 @@ function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
             if ($ist_s === 'token') {
                 return tb_t_in($sprache, 'TB_ANSAGE.STOERUNG_TOKEN');
             }
-            if (isset($st0['fehler']) && is_string($st0['fehler'])
-                && strpos($st0['fehler'], 'Tibber hat die Anmeldung abgewiesen') === 0) {
+            if (tb_anmeldung_abgewiesen($st0)) {
                 return tb_t_in($sprache, 'TB_ANSAGE.STOERUNG_ANMELDUNG');
             }
             return sprintf(tb_t_in($sprache, 'TB_ANSAGE.STOERUNG_ALT'), max(1, (int) $minuten));
@@ -5163,12 +5196,12 @@ function tb_sicherung_bauen()
 
 /* ==================================================================
  * Gruppe 43 (0.9.33, 29.10.2026): Hausform - Gateway V2, Anbieter haus/strompreis mit Anbieterregel, Abnehmer
- * haus/speicher fuer den Planer, endpunkt_ein, Gesundheit
+ * haus/speicher fuer den Planer, endpunkt_ein
  *
  * Bauvorschrift wz_bild/GRUPPE43_BAUVORSCHRIFT.md; Entscheidungen ENTSCHEIDUNGEN_GRUPPEN42_44.md mit
  * ENTWURF_GRUPPE43_TIBBER_ZENDURE.md (E2-E6, E10, E11, Befunde B1-B4). Abschriften: Haus-Sitzung, Anbieter und Leser
  * von spot_haus_*() (Spotpreis aWATTar 1.2.39/1.2.40), V2-Pruefzeile von vw_v2_*() (VolkswagenID 0.9.33, selbst
- * Abschrift mg_v2_*() aus MGiSmart 1.1.28), Gesundheit nach rn_gesund_*() (Renault NG 2.1.20). Die Anbieterregel
+ * Abschrift mg_v2_*() aus MGiSmart 1.1.28). Die Anbieterregel
  * selbst steht im gemeinsamen Stueck haus_anbieter.php (hanb_*(), byte-gleich in allen Anbieter-Linien).
  * ================================================================== */
 
@@ -5242,56 +5275,16 @@ function tb_v2_haken($cfg = null)
     return $aus;
 }
 
-/** Die angehakten Datenpunkte aus subscriptions.json: Id => noncached; null = unlesbar. Abschrift vw_v2_abos(). */
+/** Die angehakten Themen des MQTT-Gateways V2 (gesund.php): Thema => Noncached, null = nicht lesbar. */
 function tb_v2_abos($daten)
 {
-    if (!is_array($daten)) { return null; }
-    $liste = array();
-    foreach (array('Subscriptions', 'subscriptions') as $s) {
-        if (isset($daten[$s]) && is_array($daten[$s])) {
-            $liste = $daten[$s];
-            break;
-        }
-    }
-    $abo = array();
-    foreach ($liste as $e) {
-        if (!is_array($e)) { continue; }
-        $id = '';
-        foreach (array('Id', 'id', 'Topic', 'topic') as $k) {
-            if (isset($e[$k]) && is_string($e[$k])) {
-                $id = $e[$k];
-                break;
-            }
-        }
-        if ($id === '') { continue; }
-        $nc = false;
-        foreach (array('Noncached', 'noncached') as $k) {
-            if (isset($e[$k])) {
-                $nc = ($e[$k] === true || in_array(strtolower(trim((string) $e[$k])), array('1', 'true', 'yes', 'on'), true));
-            }
-        }
-        $abo[$id] = $nc;
-    }
-    return $abo;
+    return gesund_abos($daten);
 }
 
-/** Soll gegen Ist: array(1|0, fehlt[], noncached_falsch[], da, soll). Abschrift vw_v2_haken_abgleich(). */
+/** Soll gegen Ist (gesund.php): array(1|0, fehlt, noncached_fehlt, noncached_zu_viel, angehakt, soll). */
 function tb_v2_haken_abgleich(array $soll, array $abo)
 {
-    $fehlt = array();
-    $nc = array();
-    $da = 0;
-    foreach ($soll as $e) {
-        if (!array_key_exists($e['thema'], $abo)) {
-            $fehlt[] = $e['name'];
-            continue;
-        }
-        $da++;
-        if ((bool) $abo[$e['thema']] !== (bool) $e['noncached']) {
-            $nc[] = $e['name'] . ($e['noncached'] ? ' (Noncached fehlt)' : ' (Noncached zu viel)');
-        }
-    }
-    return array(($fehlt || $nc) ? 0 : 1, $fehlt, $nc, $da, count($soll));
+    return gesund_haken_abgleich($soll, $abo);
 }
 
 /**
@@ -5319,13 +5312,11 @@ function tb_v2_haken_lage($cfg = null, $soll = null, $abo = false, $fassung = nu
         $abo = ($f !== '' && is_file($f)) ? tb_v2_abos(json_decode((string) @file_get_contents($f), true)) : null;
     }
     if ($abo === null) { return array(2, tb_t('TEST.V2_UNKLAR')); }
-    list($ok, $fehlt, $nc, $da, $zahl) = tb_v2_haken_abgleich($soll, $abo);
+    list($ok, $fehlt, $nc_fehlt, $nc_zuviel, $da, $zahl) = tb_v2_haken_abgleich($soll, $abo);
     $txt = sprintf(tb_t('TEST.V2_ZAHL'), $da, $zahl);
-    if ($fehlt) {
-        $txt .= ' ' . sprintf(tb_t('TEST.V2_FEHLT'), implode(', ', array_slice($fehlt, 0, 12))
-            . (count($fehlt) > 12 ? ' ...' : ''));
-    }
-    if ($nc) { $txt .= ' ' . sprintf(tb_t('TEST.V2_NC'), implode(', ', $nc)); }
+    if ($fehlt) { $txt .= ' ' . sprintf(tb_t('TEST.V2_FEHLT'), gesund_aufzaehlung($fehlt)); }
+    if ($nc_fehlt) { $txt .= ' ' . gesund_t('HAKEN_NC', gesund_aufzaehlung($nc_fehlt)); }
+    if ($nc_zuviel) { $txt .= ' ' . gesund_t('HAKEN_NC_ZUVIEL', gesund_aufzaehlung($nc_zuviel)); }
     return array($ok, $txt);
 }
 
@@ -5789,7 +5780,7 @@ function tb_haus_waehlen($cfg, $jetzt = null)
     list($z, $hinweis) = hanb_waehlen(TB_HAUS_NAME, isset($c['strompreis']) ? $c['strompreis'] : array(), $jetzt);
     $r = tb_haus_sitzung(array('haus/strompreis/anbieter' => array(TB_HAUS_NAME, true)), array(), array(), 0);
     if ($r['lage'] !== 'ok' || $r['gesendet'] < 1) {
-        return array(sprintf(tb_t('HAUS.W_BROKER'), $r['lage']), 'warn');
+        return array(sprintf(tb_t('HAUS.W_BROKER'), tb_t('HAUS.G_' . ($r['lage'] === 'ok' ? 'KEIN_BROKER' : strtoupper((string) $r['lage'])))), 'warn');
     }
     tb_haus_zustand_setzen($z);
     @unlink(tb_haus_merker_datei());
@@ -5843,7 +5834,7 @@ function tb_haus_testzeile($cfg, $jetzt = null)
         return array(-1, $vor . tb_t('HAUS.T_NIE'));
     }
     $alter = max(0, $jetzt - (int) $sz['zeit']);
-    if ((string) $sz['lage'] !== 'ok') { return array(0, $vor . sprintf(tb_t('HAUS.T_BROKER'), (string) $sz['lage'], $alter)); }
+    if ((string) $sz['lage'] !== 'ok') { return array(0, $vor . sprintf(tb_t('HAUS.T_BROKER'), tb_t('HAUS.G_' . strtoupper((string) $sz['lage'])), $alter)); }
     $n = isset($sz['n']) ? (int) $sz['n'] : 0;
     $ab = isset($sz['ab']) ? (int) $sz['ab'] : -1;
     $ok = ($alter <= 150 && hanb_ampel($z) === 1) ? 1 : 0;
@@ -6362,86 +6353,61 @@ function tb_neue_schluessel_0933()
     return array('haus_strompreis_ein', 'haus_speicher_ein', 'endpunkt_ein');
 }
 
-/* ---------- Gesundheit (Healthcheck nach Renault NG 2.1.20) ---------- */
+/* ---------- Healthcheck (gesund.php) ---------- */
 
-/** Die Fakten des Healthchecks - nur lesend, kein Netz, kein Broker. */
-function tb_gesund_fakten(array $cfg)
+/** Der Pulse-Dienst: steht er, oder kommt seit 30 Minuten nichts (sechs Wartezeiten von tb_pulse.php)? */
+function tb_gesund_pulse(array $cfg)
 {
-    $p = tb_paths();
-    $f = array();
-    $f['token'] = tb_token_lesen() !== '';
-    $f['rechte'] = is_file($p['config']) ? substr(sprintf('%o', fileperms($p['config'])), -4) : '';
-    $z = $p['datadir'] . '/zaehler';
-    clearstatcache(true, $z);
-    $f['zaehler_alter_s'] = is_file($z) ? max(0, time() - (int) filemtime($z)) : -1;
-    $f['alter_s'] = tb_alter();
-    $f['schranke_s'] = tb_altersschranke($cfg);
-    $st = tb_stand();
-    $f['ok'] = !empty($st['ok']);
-    $f['fehler'] = (isset($st['fehler']) && is_string($st['fehler'])) ? $st['fehler'] : '';
-    $f['morgen_ok'] = !empty($st['morgen_ok']);
-    $w = ($f['alter_s'] >= 0) ? tb_werte() : array('CUR' => null);
-    $f['cur'] = $w['CUR'];
-    $f['pulse_soll'] = !empty($cfg['pulse_ein']) && tb_dienst_soll();
-    $f['pulse_laeuft'] = $f['pulse_soll'] ? (tb_dienst_pid() !== 0) : null;
-    $f['v2'] = tb_v2_haken_lage($cfg);
-    $f['haus'] = (!empty($cfg['haus_strompreis_ein']) && !empty($cfg['mqtt_ein'])) ? tb_haus_testzeile($cfg) : null;
-    return $f;
+    if (empty($cfg['pulse_ein']) || !tb_dienst_soll()) { return null; }
+    if (tb_dienst_pid() === 0) { return array(gesund_hochfahren('') === null ? 4 : 6, tb_t('GESUND.PULSE_STEHT')); }
+    $seit = gesund_dateialter(tb_paths()['datadir'] . '/pulse.pid');
+    $alter = tb_live_alter();
+    if ($seit <= 1800 || ($alter >= 0 && $alter <= 1800)) { return null; }
+    return array(4, sprintf(tb_t('GESUND.PULSE_STUMM'), gesund_dauer($alter < 0 ? $seit : $alter)));
 }
 
-/**
- * Das Urteil (rein): array(Status, Text) - 3 Fehler, 4 Warnung, 5 in Ordnung, 6 Hinweis (Regeln/03 :73-78).
- * Geurteilt wird ueber das ALTER, nie ueber einen einzelnen Abruf: ohne Token 6 "nicht eingerichtet"; Lebenszeichen
- * (data/plugins/<ordner>/zaehler) aelter als 10 min -> 3 (der Minutenlauf steht); letzter gelungener Abruf aelter
- * als die Altersschranke -> 3 bei Fehlertext, sonst 4; noch nie abgerufen -> 4; Konfiguration nicht 0600 -> 4;
- * Pulse soll laufen, laeuft nicht -> 4; Gateway V2: Haken fehlen -> 4; Anbieter haus/strompreis gescheitert
- * (Testzeile 0) -> 4.
- */
-function tb_gesund_urteil(array $f)
+/** Zeilen der Selbstpruefung, die im Healthcheck eine Warnung sind: array(Frage, array(Stand, Text)). */
+function tb_gesund_kreuze(array $cfg)
 {
-    if (empty($f['token'])) {
-        return array(6, 'Nicht eingerichtet: es ist kein Tibber-Zugangstoken hinterlegt (Reiter Einstellungen).');
+    $aus = array();
+    foreach (array(
+        array(tb_t('HAUSBEREICH.F_TEST'), tb_pruef_praefix_haus($cfg), 4),
+        array(tb_t('TEST.F_ANSAGE'), ansage_pruefzeile(tb_ansage_pruefblock($cfg), false, tb_ansage_k()), 4),
+        array(tb_t('TEST.F_HAUS_STROMPREIS'), tb_haus_testzeile($cfg), gesund_hochfahren('') === null ? 4 : 6),
+    ) as $z) {
+        if ($z[1][0] === 0) { $aus[] = array($z[2], $z[0] . (substr($z[0], -1) === '?' ? ' ' : ': ') . $z[1][1]); }
     }
-    $status = 5;
-    $befunde = array();
-    $setze = function ($s, $t) use (&$status, &$befunde) {
-        if ($s === 3 || ($s === 4 && $status === 5)) { $status = $s; }
-        $befunde[] = $t;
-    };
-    if ($f['zaehler_alter_s'] < 0 || $f['zaehler_alter_s'] > 600) {
-        $setze(3, 'Der Minutenlauf steht: das Lebenszeichen ist '
-            . ($f['zaehler_alter_s'] < 0 ? 'nicht vorhanden' : (int) round($f['zaehler_alter_s'] / 60) . ' Minuten alt'));
+    return $aus;
+}
+
+/** Die Fakten fuer den Healthcheck. Frist des Preisabrufs: tb_altersschranke(). */
+function tb_gesund_lage()
+{
+    $p = tb_paths();
+    $cfg = tb_config(false);
+    $token = tb_token_lesen() !== '';
+    $alter = tb_alter();
+    $st = tb_stand();
+    $aus = array('bereit' => $token || $alter >= 0, 'befunde' => array());
+    if (!$aus['bereit']) {
+        $aus['befunde'][] = gesund_b_einrichten(tb_t('EINST.L_TOKEN'));
+        return $aus;
     }
-    if ($f['alter_s'] < 0) {
-        $setze(4, 'Es hat noch kein Preisabruf stattgefunden');
-    } elseif (!$f['ok'] && $f['fehler'] !== '' && $f['alter_s'] > $f['schranke_s']) {
-        $setze(3, 'Der Preisabruf misslingt: ' . $f['fehler'] . ' (letzter gelungener Abruf vor '
-            . (int) round($f['alter_s'] / 60) . ' Minuten)');
-    } elseif ($f['alter_s'] > $f['schranke_s']) {
-        $setze(4, 'Der letzte gelungene Preisabruf ist ' . (int) round($f['alter_s'] / 60) . ' Minuten her');
-    } elseif (!$f['ok'] && $f['fehler'] !== '') {
-        $setze(4, 'Der letzte Preisabruf ist misslungen (' . $f['fehler'] . '); die Preise sind '
-            . (int) round($f['alter_s'] / 60) . ' Minuten alt und gelten noch');
-    }
-    if ($f['rechte'] !== '' && $f['rechte'] !== '0600') {
-        $setze(4, 'Die Konfiguration traegt die Rechte ' . $f['rechte'] . ' statt 0600');
-    }
-    if ($f['pulse_soll'] && $f['pulse_laeuft'] === false) {
-        $setze(4, 'Der Pulse-Dienst soll laufen, laeuft aber nicht');
-    }
-    if (is_array($f['v2']) && $f['v2'][0] === 0) {
-        $setze(4, 'Gateway V2: ' . $f['v2'][1]);
-    }
-    if (is_array($f['haus']) && $f['haus'][0] === 0) {
-        $setze(4, 'Anbieter haus/strompreis: ' . $f['haus'][1]);
-    }
-    if ($status === 5) {
-        $t = 'Preise sind aktuell (' . (int) round($f['alter_s'] / 60) . ' Minuten alt)';
-        if ($f['cur'] !== null) { $t .= ', laufende Scheibe ' . $f['cur'] . ' ct/kWh'; }
-        if ($f['morgen_ok']) { $t .= ', Preise fuer morgen liegen vor'; }
-        return array(5, $t . '.');
-    }
-    return array($status, implode('; ', $befunde) . '.');
+    $lade = array_column(tb_lade_beanstandungen($cfg, false), 'feld');
+    $aus['befunde'] = array_merge(array(
+        gesund_b_alter('LAUF', gesund_dateialter($p['datadir'] . '/zaehler'), 600),
+        $token ? gesund_b_alter('ABRUF', $alter, tb_altersschranke($cfg)) : gesund_b_fehlt(array(tb_t('EINST.L_TOKEN'))),
+        $token && tb_anmeldung_abgewiesen($st) ? array(4, tb_t('GESUND.ANMELDUNG')) : null,
+        gesund_b_rechte($p['config']),
+        gesund_b_rechte($p['token']),
+        tb_gesund_pulse($cfg),
+        $alter >= 0 && empty($st['morgen_ok']) && (int) date('G') >= 15 ? array(6, tb_t('GESUND.MORGEN')) : null,
+        $lade ? array(4, sprintf(tb_t('GESUND.LADE'), gesund_aufzaehlung($lade))) : null,
+    ), tb_gesund_kreuze($cfg));
+    $aus['gut'] = gesund_gut('ABRUF', $alter, empty($st['morgen_ok']) ? '' : tb_t('GESUND.MORGEN_DA'));
+    $aus['mqtt'] = empty($cfg['mqtt_ein']) ? '' : 'udp';
+    $aus['haken'] = empty($cfg['mqtt_ein']) ? null : tb_v2_haken($cfg);
+    return $aus;
 }
 
 /**
