@@ -1,6 +1,6 @@
 # LoxBerry-Plugin: Spotpreis Tibber
 
-Version 0.9.56
+Version 0.9.57
 
 Holt die stündlichen Strompreise aus dem eigenen **Tibber-Konto**, dazu die
 Verbrauchshistorie samt Kosten und — mit einer **Tibber Pulse** — die
@@ -10,6 +10,23 @@ tokengeschützten HTTP-Endpunkt (der Weg der Baustein-Listen) oder über MQTT
 
 Reines PHP, kein venv, kein PEP-668-Umweg. Läuft mit PHP 7.4 und 8.x,
 LoxBerry 3.x und 4.
+
+## Neu in 0.9.57
+
+- **Keine rote Meldung mehr vor der Einrichtung:** Direkt nach der Installation meldete das Plugin „es ist kein Zugangstoken hinterlegt“, bevor man eines eintragen konnte. Jetzt kommt diese Meldung nur noch, wenn das Token fehlt, obwohl schon Preise geholt wurden. Das gilt auch für SignalBot und die Ansage.
+- **Kein Fehlalarm nach einem Stromausfall:** War der LoxBerry länger als zwei Stunden aus, genügte ein einziger misslungener Abruf nach dem Start für die Meldung „der Preisabruf misslingt“. Jetzt zählt nur noch die Zeit, in der das Plugin lief: Gemeldet wird, wenn der Abruf nach dem Start zwei Stunden lang (oder drei Abruftakte) nicht gelingt.
+- **Eine Störung wird nur noch einmal gemeldet:** Änderte sich während eines Ausfalls der Wortlaut des Fehlers, etwa von „Serverfehler 502“ auf „503“, kam jedes Mal eine neue rote Meldung. Jetzt gibt es eine Meldung je Störung; die nächste kommt erst, wenn der Abruf dazwischen wieder gelungen ist.
+- Gelingt der Abruf wieder, während die Störungsmeldung an SignalBot oder die Ansage noch wartet, entfällt sie.
+- **SignalBot zu Beginn der Ansagezeit:** Begann eine Störung kurz vor der Ansagezeit, während noch eine andere Ansage lief, konnte ihre Meldung an SignalBot verloren gehen und nur die Ansage kam. Jetzt kommen beide.
+- Fällt ein Ereignis an, während gerade eine Ansage oder Meldung hinausgeht, folgt es jetzt unmittelbar danach. Bisher blieb es liegen, bis das nächste Ereignis kam, und verfiel nach zehn Minuten.
+- **Dieselbe Meldung nicht mehr bei jedem Lauf:** War der Datenordner voll oder nur lesbar, kam die Störungsmeldung bei jedem Lauf wieder. Jetzt kommt sie einmal.
+- **Ansagen oder SignalBot während einer Störung eingeschaltet:** Die Störung steht dann schon im Benachrichtigungsbereich des LoxBerry und wird nicht ein zweites Mal gemeldet. Gemeldet wird erst die nächste.
+- **Ansagen und SignalBot:** Tritt dieselbe Störung nach einer Entwarnung bald wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Wer die Ansage ausschaltet, während eine Meldung noch auf das Ende der Sperre wartet, bekommt sie über SignalBot, sofern das eingeschaltet ist.
+- Die Merker früherer Monatsberichte werden aufgeräumt.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **Behoben – „Günstigstes Fenster beginnt“ bei jedem Fenster:** Die Sperre („Dieselbe Meldung frühestens wieder nach“) hielt auch die Ansage und die Meldung an SignalBot für das nächste Fenster zurück, wenn die Fenster kurz hintereinander lagen. Jetzt kommt für jedes Fenster genau eine.
+- **SignalBot ohne Broker:** Ist der MQTT-Broker gerade nicht erreichbar, holt das Plugin die Meldung einer anhaltenden Störung nach, sobald er wieder da ist. Bisher ging sie verloren.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin später erneut. Sie zählt im LoxBerry jetzt als Meldung dieses Plugins; bisher zählte sie als Meldung des Systems. Danach richtet sich, ob der LoxBerry dazu eine E-Mail schickt.
 
 ## Neu in 0.9.56
 

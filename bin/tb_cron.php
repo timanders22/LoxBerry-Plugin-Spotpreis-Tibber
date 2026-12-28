@@ -569,6 +569,7 @@ function tb_monatsbericht()
         tb_log_gebremst('bericht_text', $text);
         return array(1, $text);
     }
+    foreach ((array) glob($p['datadir'] . '/bericht_*.done') as $tb_f) { if ($tb_f !== $marker) { @unlink($tb_f); } }
     tb_log($text);
     return array(1, $text);
 }
@@ -1334,6 +1335,8 @@ if ($tb_auto) {
     }
 }
 
+$tb_beob_ab = tb_beobachtet_seit(time());
+
 /* Das Lebenszeichen: der Zaehler wird bei JEDEM Durchgang weitergestellt,
  * auch wenn kein Abruf faellig war. Nur so laesst sich "der Cron laeuft
  * noch" von "der Cron ist tot" unterscheiden - eine Prozessnummer gibt es
@@ -1352,32 +1355,36 @@ $tb_alter_jetzt = tb_alter();
 $tb_altersschranke = tb_altersschranke($tb_cfg);
 /* Ein misslungener Versuch meldet sich erst, wenn die Stoerung laenger als die
  * Altersschranke dauert (Bauliste W3) - gemessen am letzten gelungenen Abruf,
- * ohne einen solchen am ersten Fehlschlag ('fehler_seit'). Bis 0.9.24 ging
- * schon beim ersten Fehlschlag eine rote Meldung hinaus (Codepruefer Nr. 2). */
+ * ohne einen solchen am ersten Fehlschlag ('fehler_seit'). Es zaehlt nur Zeit,
+ * in der der Minutenlauf auch lief: Nach einem Stromausfall beginnt die Frist
+ * neu, wie im Healthcheck. */
 $tb_dauer = $tb_alter_jetzt >= 0 ? $tb_alter_jetzt
           : (isset($tb_st_jetzt['fehler_seit']) ? time() - (int) $tb_st_jetzt['fehler_seit'] : 0);
+$tb_stoer_min = (int) round($tb_dauer / 60);
+$tb_dauer = min($tb_dauer, time() - $tb_beob_ab);
 /* Nr. 36 b (seit 0.9.28): dieselbe Lage geht an die Ansage (tb_ansage_lauf()) -
  * '' keine Stoerung, null "nichts melden, nichts entwarnen". */
 $tb_stoer = '';
-$tb_stoer_min = 0;
-if (tb_token_lesen() === '') {
+$tb_neu = false;
+meld_glocke(null, tb_paths()['datadir'], tb_paths()['home'] . '/libs/phplib/loxberry_log.php');     // was der Webserver nicht annahm
+if (!tb_eingerichtet()) {
+    $tb_stoer = null;
+} elseif (tb_token_lesen() === '') {
     $tb_stoer = 'token';
-    tb_notify('token', 'fehler', 'Spotpreis Tibber: es ist kein Zugangstoken '
+    $tb_neu = tb_notify('token', 'fehler', 'Spotpreis Tibber: es ist kein Zugangstoken '
         . 'hinterlegt - es werden keine Preise geholt.');
 } elseif (empty($tb_st_jetzt['ok']) && isset($tb_st_jetzt['fehler'])
           && $tb_st_jetzt['fehler'] !== '' && $tb_dauer > $tb_altersschranke) {
     $tb_stoer = 'abruf';
-    $tb_stoer_min = (int) round($tb_dauer / 60);
-    tb_notify('abruf', 'fehler', 'Spotpreis Tibber: der Preisabruf misslingt. '
+    $tb_neu = tb_notify('abruf', 'fehler', 'Spotpreis Tibber: der Preisabruf misslingt. '
         . $tb_st_jetzt['fehler']);
-} elseif (empty($tb_st_jetzt['ok']) && isset($tb_st_jetzt['fehler'])
-          && $tb_st_jetzt['fehler'] !== '') {
-    // Ein Fehlschlag innerhalb der Schranke: nichts melden, nichts entwarnen.
+} elseif ($tb_alter_jetzt < 0 || (empty($tb_st_jetzt['ok']) && isset($tb_st_jetzt['fehler'])
+          && $tb_st_jetzt['fehler'] !== '') || ($tb_alter_jetzt > $tb_altersschranke && $tb_dauer <= $tb_altersschranke)) {
+    // Ein Fehlschlag innerhalb der Schranke oder noch kein Abruf: nichts melden, nichts entwarnen.
     $tb_stoer = null;
-} elseif ($tb_alter_jetzt >= 0 && $tb_alter_jetzt > $tb_altersschranke) {
+} elseif ($tb_alter_jetzt > $tb_altersschranke) {
     $tb_stoer = 'alt';
-    $tb_stoer_min = (int) round($tb_alter_jetzt / 60);
-    tb_notify('abruf', 'hinweis', 'Spotpreis Tibber: der letzte gelungene '
+    $tb_neu = tb_notify('abruf', 'hinweis', 'Spotpreis Tibber: der letzte gelungene '
         . 'Preisabruf ist ' . (int) round($tb_alter_jetzt / 60) . ' Minuten her '
         . '(gemeldet wird ab ' . (int) round($tb_altersschranke / 60) . ' Minuten).');
 } else {
@@ -1419,6 +1426,6 @@ if ($tb_auto) {
  * Meldewegen, nur im Minutentakt (ein Handabruf aus der Oberflaeche spricht nicht).
  * Ab Werk aus: dann kein Zustand, keine Datei, keine Anfrage. */
 if ($tb_auto) {
-    tb_ansage_lauf($tb_stoer, $tb_stoer_min);
+    tb_ansage_lauf($tb_stoer, $tb_stoer_min, null, $tb_neu);
 }
 exit(0);

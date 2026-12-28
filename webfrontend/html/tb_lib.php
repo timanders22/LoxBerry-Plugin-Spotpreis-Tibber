@@ -1197,6 +1197,8 @@ function tb_zaehler_weiter()
  * Eine Meldung je Minute ist keine Meldung, sondern Rauschen; und wer sie
  * abstellt, stellt auch die echte ab. Deshalb merkt sich diese Funktion den
  * zuletzt gemeldeten Stand je Thema und schweigt, solange er gleich bleibt.
+ * Der Wortlaut zaehlt nur beim Monatsbericht: Eine Stoerung bleibt dieselbe,
+ * auch wenn der Fehlertext waehrenddessen wechselt.
  *
  * notify_ext() steckt in loxberry_log.php. Ein '@' hilft gegen "undefined
  * function" NICHT - das ist ein fataler Fehler, kein unterdrueckbarer.
@@ -1207,10 +1209,16 @@ function tb_notify($thema, $stufe, $text)
     $p = tb_paths();
     if (!is_dir($p['datadir'])) { @mkdir($p['datadir'], 0775, true); }
     $f = $p['datadir'] . '/.notify_' . preg_replace('/[^a-z0-9_]/i', '', $thema);
-    $neu = $stufe . '|' . md5($text);
-    $alt = is_file($f) ? trim((string) @file_get_contents($f)) : '';
+    $alt = meld_merker_lesen($f);
+    if ($thema === 'bericht') {
+        $neu = $stufe . '|' . md5($text);
+    } else {
+        $neu = $stufe === 'ok' ? 'ok' : 'stoerung';
+        $alt = explode('|', $alt)[0];
+        if ($alt === 'fehler' || $alt === 'hinweis') { $alt = 'stoerung'; }
+    }
     if ($alt === $neu) { return false; }
-    @file_put_contents($f, $neu);
+    meld_merker_schreiben($f, $neu);
     if ($stufe === 'ok') { return true; }        // Entwarnung: nur merken
     /* loxberry_log.php nachladen - weder der Cron noch die Oberflaeche
      * laden sie von selbst.
@@ -1242,13 +1250,12 @@ function tb_notify($thema, $stufe, $text)
             . 'LoxBerry-Fassung nicht.');
         return false;
     }
-    notify_ext(array(
+    return meld_glocke(array(
         'PACKAGE' => tb_paths()['plugin'],
         'NAME'    => 'spotpreistibber',
         'MESSAGE' => $text,
         'SEVERITY' => ($stufe === 'fehler') ? 3 : 4,
-    ));
-    return true;
+    ), tb_paths()['datadir']);     // $p hat das erste Laden des SDK ueberschrieben
 }
 
 /**
@@ -2021,6 +2028,30 @@ function tb_alter()
 {
     $s = tb_stand();
     return isset($s['ts']) ? max(0, time() - (int) $s['ts']) : -1;
+}
+
+/** Es gibt ein Token oder einen gelungenen Abruf; vorher fehlt nichts, es ist nur noch nicht eingerichtet. */
+function tb_eingerichtet()
+{
+    return tb_token_lesen() !== '' || tb_alter() >= 0;
+}
+
+/**
+ * Seit wann laeuft der Minutenlauf ohne Luecke? Aus dem Alter von 'zaehler', also VOR tb_zaehler_weiter() zu fragen.
+ * Nach einer Pause (LoxBerry aus, Update, Uhrsprung) beginnt die Zeit neu.
+ */
+function tb_beobachtet_seit($jetzt)
+{
+    $d = tb_paths()['datadir'];
+    clearstatcache(true, $d . '/zaehler');
+    $letzter = is_file($d . '/zaehler') ? (int) @filemtime($d . '/zaehler') : 0;
+    $ab = is_file($d . '/.beobachtet_ab') ? (int) @file_get_contents($d . '/.beobachtet_ab') : 0;
+    if ($ab <= 0 || $ab > $jetzt || abs($jetzt - $letzter) > 600) {
+        $ab = $jetzt;
+        if (!is_dir($d)) { @mkdir($d, 0775, true); }
+        @file_put_contents($d . '/.beobachtet_ab', (string) $ab);
+    }
+    return $ab;
 }
 
 /** Hat Tibber beim letzten Abruf die Anmeldung abgewiesen (tb_fehlertext(), HTTP 401/403)? */
@@ -4386,19 +4417,12 @@ function tb_ansage_warte($fn)
 {
     $d = tb_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $f = $d . '/ansage_warte.json';
-    $h = @fopen($f, 'c+');
-    if ($h === false) { return null; }
-    if (!flock($h, LOCK_EX)) { fclose($h); return null; }
+    $h = meld_auf($d . '/ansage_warte.json');
+    if ($h === null) { return null; }
     $alt = json_decode((string) stream_get_contents($h), true);
     list($neu, $erg) = call_user_func($fn, is_array($alt) ? $alt : array());
-    rewind($h);
-    ftruncate($h, 0);
-    fwrite($h, (string) json_encode($neu));
-    fflush($h);
-    flock($h, LOCK_UN);
+    meld_fuellen($h, $neu);
     fclose($h);
-    @chmod($f, 0600);
     return $erg;
 }
 
@@ -4494,28 +4518,28 @@ function tb_ansage_direkt($text, array $e = array(), $tts = null)
  * Der Sender: eigene Sperre, nimmt die Warteliste und spricht nach den Regeln. "aus" und "kein Ziel eingerichtet" hinterlassen keine Zeile;
  * ein gescheitertes Ziel genau eine je Aenderung (ab Werk EIN darf kein Protokoll vollaufen). Text und Token stehen nie im Protokoll.
  */
-function tb_ansage_senden($jetzt = null)
+function tb_ansage_senden($jetzt = null, $noch = 20)
 {
     $d = tb_paths()['datadir'];
     if (!is_dir($d)) { @mkdir($d, 0775, true); }
-    $fh = @fopen($d . '/ansage_senden.lock', 'c');
+    $fh = @fopen(meld_ort($d . '/ansage_senden.lock'), 'c');
     if ($fh === false || !flock($fh, LOCK_EX | LOCK_NB)) { return 'laeuft'; }
     $erg = 'nichts';
     $l = tb_ansage_warte(function ($alt) { return array(array(), $alt); });
     $jetzt = $jetzt === null ? time() : (int) $jetzt;
     $frisch = array();
     foreach (is_array($l) ? $l : array() as $e) {
-        if (is_array($e) && isset($e['zeit']) && $jetzt - (int) $e['zeit'] <= TB_ANSAGE_HOECHSTALTER) { $frisch[] = $e; }
+        if (!is_array($e) || !isset($e['zeit']) || $jetzt - (int) $e['zeit'] > TB_ANSAGE_HOECHSTALTER) { continue; }
+        foreach (array('nur_meldung' => 'm', 'nur_ansage' => 'a') as $s => $w) { if (!empty($e[$s])) { $e['weg'] = $w; } }     // bis 0.9.56 gelegt
+        $frisch[] = $e;
     }
+    $frisch = meld_ueberholt($frisch);
     if ($frisch) {
         $conf = tb_config();
         tb_ansage_token_pflegen($conf);
         $conf = tb_config();
-        // 0.9.51: dieselben Anlaesse an SignalBot (eigene Haken); ein Eintrag 'nur_ansage' ist dort schon gemeldet (F5)
-        tb_meld_senden(array_values(array_filter($frisch, function ($e) { return !is_array($e) || empty($e['nur_ansage']); })), $conf);
+        tb_meld_senden($frisch, $conf);     // 0.9.51: dieselben Anlaesse an SignalBot (eigene Haken)
         $frisch = tb_meld_nur_ansage($frisch, $conf);     // die Ansage nur mit ihrem eigenen Haken
-        /* 0.9.51 (F5): ausserhalb der Ansagezeit gelegte Eintraege ('nur_meldung') gehen nur an SignalBot */
-        $frisch = array_values(array_filter($frisch, function ($e) { return !is_array($e) || empty($e['nur_meldung']); }));
         $a = ansage_regel_sprechen($frisch, tb_tts($conf), tb_ansage_regeln($conf), tb_ansage_k());
         $erg = $a['regel'] !== '' ? $a['regel'] : 'gesprochen';
         if ($a['r'] !== null) {
@@ -4523,12 +4547,14 @@ function tb_ansage_senden($jetzt = null)
             $lage = $a['r']['stand'] === 1 ? 'gesprochen' : ansage_kurz($a['r']);
             if ($a['r']['stand'] === 1 || (string) @file_get_contents($merk) !== $lage) { tb_log('Ansage: ' . ansage_regel_kurz($a)); }
             @file_put_contents($merk, $lage);
-        } elseif ($a['regel'] !== 'AUS' && $a['regel'] !== 'KEIN_ZIEL') {
+        } elseif (!in_array($a['regel'], array('AUS', 'KEIN_ZIEL', 'KEIN_TEXT'), true)) {     // KEIN_TEXT: alles war nur fuer SignalBot
             tb_log('Ansage entfaellt: ' . ansage_regel_kurz($a));
         }
     }
     flock($fh, LOCK_UN);
     fclose($fh);
+    // was waehrend des Sendens dazukam, traf auf die Sperre
+    if ($noch > 0 && tb_ansage_warte(function ($alt) { return array($alt, count($alt)); })) { tb_ansage_senden($jetzt, $noch - 1); }
     return $erg;
 }
 
@@ -4660,17 +4686,22 @@ function tb_ansage_fenster_text(array $f, $sprache)
  * allen bestehenden Meldewegen). $stoerung ist die Lage, die der Meldungsbaum
  * desselben Laufs eben festgestellt hat: '' keine Stoerung, 'token', 'abruf' oder
  * 'alt', null fuer "nichts melden, nichts entwarnen" (ein Fehlschlag innerhalb
- * der Schranke); $minuten die Dauer dazu. Rueckgabe: Zahl der Sprechversuche.
+ * der Schranke); $minuten die Dauer dazu, $neu_gemeldet: sie steht seit diesem Lauf im Benachrichtigungsbereich.
+ * Rueckgabe: Zahl der Sprechversuche.
  */
-function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
+function tb_ansage_lauf($stoerung, $minuten, $jetzt = null, $neu_gemeldet = false)
 {
     $cfg = tb_config();
-    if (!tb_ansage_an($cfg) && !tb_meld_aktiv($cfg)) { return 0; }      // ab Werk: kein Zustand, keine Datei, keine Anfrage (0.9.51: auch fuer die Meldung an SignalBot)
     $p = tb_paths();
+    $datei = $p['datadir'] . '/ansage_anlaesse.json';
+    if (!tb_ansage_an($cfg) && !tb_meld_aktiv($cfg)) {      // ab Werk: kein Zustand, keine Datei, keine Anfrage (0.9.51: auch fuer die Meldung an SignalBot)
+        meld_merker_schreiben($datei, '');
+        return 0;
+    }
     if (!is_dir($p['datadir'])) { return 0; }
     if ($jetzt === null) { $jetzt = time(); }
-    $datei = $p['datadir'] . '/ansage_anlaesse.json';
-    $alt = tb_json_lesen($datei);
+    $alt = json_decode(meld_merker_lesen($datei), true);
+    $alt = is_array($alt) ? $alt : array();
     $neu = $alt;
     $sprache = tb_ansage_sprache();
     tb_ansage_token_pflegen($cfg);
@@ -4690,6 +4721,8 @@ function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
     $neu['fenster'] = array('lage' => $f['lage'],
         'seit' => ($fa !== null && $war === $f['lage'] && isset($fa['seit'])) ? (int) $fa['seit'] : $jetzt,
         'gesprochen' => $gesprochen);
+    /* 'gesprochen' ist der Beginn des angesagten Fensters; aeltere Fassungen merkten die Uhrzeit der Ansage, daher der Schnitt auf die Viertelstunde */
+    $laeuft = $gesprochen > 0 && $f['ts'] >= $gesprochen - $gesprochen % 900 && $f['ts'] < $gesprochen - $gesprochen % 900 + $f['laenge'] * 3600;
     if ($fa !== null && $f['lage'] === 1 && $war === 0 && tb_meld_will('fenster', $cfg)) {     // 0.9.51: Ansage oder Meldung an SignalBot
         if (!$f['rang_ok']) {
             tb_log('Ansage "guenstigstes Fenster" entfaellt: nur ' . $f['preisstunden']
@@ -4701,34 +4734,38 @@ function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
             /* Nicht nachgeholt: "beginnt jetzt" waere zu Beginn der Ansagezeit falsch. */
             if (!empty($cfg['ansage_fenster'])) { tb_log('Ansage "guenstigstes Fenster" entfaellt: ' . $zeit_grund . '.'); }
             /* 0.9.51 (F5): die Ansagezeit gilt nur fuer die Ansage - die Meldung an SignalBot geht trotzdem, einmal je Fenster. */
-            if (meld_anlass_an(tb_meld_block($cfg), 'fenster')
-                && !($gesprochen > 0 && $jetzt >= $gesprochen && $jetzt - $gesprochen < $f['laenge'] * 3600)) {
-                tb_ansage_legen(array(array('schluessel' => 'fenster', 'text' => tb_ansage_fenster_text($f, $sprache), 'nur_meldung' => 1)), $jetzt);
-                $neu['fenster']['gesprochen'] = $jetzt;
+            if (meld_anlass_an(tb_meld_block($cfg), 'fenster') && !$laeuft) {
+                tb_ansage_legen(array(array('schluessel' => 'fenster', 'text' => tb_ansage_fenster_text($f, $sprache), 'weg' => 'm', 'sperre_max' => 5)), $jetzt);
+                $neu['fenster']['gesprochen'] = (int) $f['ts'];
                 $versuche++;
             }
-        } elseif ($gesprochen > 0 && $jetzt >= $gesprochen && $jetzt - $gesprochen < $f['laenge'] * 3600) {
+        } elseif ($laeuft) {
             tb_log('Ansage "guenstigstes Fenster" unterdrueckt: das zuletzt angesagte Fenster laeuft noch.');
         } else {
-            tb_ansage_legen(array(array('schluessel' => 'fenster', 'text' => tb_ansage_fenster_text($f, $sprache))), $jetzt);     // 0.9.35: eigener Vorgang, Regeln aus dem Stamm
-            $neu['fenster']['gesprochen'] = $jetzt;
+            tb_ansage_legen(array(array('schluessel' => 'fenster', 'text' => tb_ansage_fenster_text($f, $sprache), 'sperre_max' => 5)), $jetzt);     // 0.9.35: eigener Vorgang, Regeln aus dem Stamm
+            $neu['fenster']['gesprochen'] = (int) $f['ts'];
             $versuche++;
         }
     }
 
     /* ---- Anlass 'stoerung' ----
-     * Fehlt der Zustand, gilt "keine Stoerung": eine anhaltende Stoerung spricht
-     * beim Einschalten einmal. Hat Tibber die Anmeldung abgewiesen
+     * Ohne gemerkten Zustand (gerade eingeschaltet) wird eine Stoerung nur gemerkt,
+     * wenn sie schon im Benachrichtigungsbereich steht (tb_notify()). Hat Tibber die Anmeldung abgewiesen
      * (tb_fehlertext(), HTTP 401/403), sagt der Satz das - der Wortlaut des
      * Anfangs steht dort. */
     if ($stoerung !== null) {
         $sa = (isset($alt['stoerung']) && is_array($alt['stoerung'])) ? $alt['stoerung'] : array();
-        $war_s = (isset($sa['lage']) && is_string($sa['lage'])) ? $sa['lage'] : '';
+        $war_s = (isset($sa['lage']) && is_string($sa['lage'])) ? $sa['lage'] : ($alt || $neu_gemeldet ? '' : (string) $stoerung);
         $ist_s = (string) $stoerung;
         $neu['stoerung'] = array('lage' => $ist_s,
             'gesprochen' => isset($sa['gesprochen']) ? (int) $sa['gesprochen'] : 0,
             /* 0.9.51 (F5): der Eintritt ist SignalBot schon gemeldet (ausserhalb der Ansagezeit); endet mit der Stoerung */
             'gemeldet' => ($ist_s !== '' && isset($sa['gemeldet']) && is_string($sa['gemeldet'])) ? $sa['gemeldet'] : '');
+        if ($ist_s === '' && $sa && $neu['stoerung'] != $sa) {     // vorbei: was noch wartet, stimmt nicht mehr
+            tb_ansage_warte(function ($alt) {
+                return array(array_values(array_filter($alt, function ($e) { return !isset($e['schluessel']) || $e['schluessel'] !== 'stoerung'; })), null);
+            });
+        }
         $stoer_text = function () use ($ist_s, $sprache, $minuten) {
             $st0 = tb_stand();
             if ($ist_s === 'token') {
@@ -4740,6 +4777,7 @@ function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
             return sprintf(tb_t_in($sprache, 'TB_ANSAGE.STOERUNG_ALT'), max(1, (int) $minuten));
         };
         $meld_s = meld_anlass_an(tb_meld_block($cfg), 'stoerung');
+        $stand = $ist_s !== '' && ($war_s !== '' || $neu['stoerung']['gemeldet'] !== '') ? 1 : 0;
         if ($ist_s !== '' && $war_s === '' && tb_meld_will('stoerung', $cfg) && $zeit !== 1) {
             if (!empty($cfg['ansage_stoerung'])) {
                 /* Ausserhalb der Ansagezeit wartet die Stoerung: der Eintritt wird nicht gemerkt,
@@ -4749,21 +4787,31 @@ function tb_ansage_lauf($stoerung, $minuten, $jetzt = null)
             }
             /* 0.9.51 (F5): die Ansagezeit gilt nur fuer die Ansage - die Meldung an SignalBot geht sofort, einmal je Eintritt. */
             if ($meld_s && $neu['stoerung']['gemeldet'] === '') {
-                tb_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => $stoer_text(), 'nur_meldung' => 1)), $jetzt);
+                tb_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => $stoer_text(), 'weg' => 'm')), $jetzt);
                 $neu['stoerung']['gemeldet'] = $ist_s;
+                $stand = 2;
                 $versuche++;
             }
         } elseif ($ist_s !== '' && $war_s === '' && tb_meld_will('stoerung', $cfg)) {
             $e = array('schluessel' => 'stoerung', 'text' => $stoer_text());
-            if ($neu['stoerung']['gemeldet'] !== '') { $e['nur_ansage'] = 1; }     // 0.9.51: SignalBot hat ihn schon
+            if ($stand === 1) { $e['weg'] = 'a'; } else { $stand = 2; }     // 0.9.51: SignalBot hat ihn schon
             tb_ansage_legen(array($e), $jetzt);     // 0.9.35
             $neu['stoerung']['gesprochen'] = $jetzt;
             if ($meld_s) { $neu['stoerung']['gemeldet'] = $ist_s; }
             $versuche++;
         }
+        $weg = tb_meld_nachholen('stoerung', $stand, $jetzt);
+        if ($zeit !== 1 && strpos($weg, 'a') !== false) {     // die Ansage wartet auf die Ansagezeit
+            $neu['stoerung']['lage'] = '';
+            $weg = str_replace('a', '', $weg);
+        }
+        if ($weg !== '') {
+            tb_ansage_legen(array(array('schluessel' => 'stoerung', 'text' => $stoer_text(), 'weg' => $weg)), $jetzt);
+            $versuche++;
+        }
     }
 
-    if (json_encode($neu) !== json_encode($alt) && !tb_json_schreiben($datei, $neu)) {
+    if (json_encode($neu) !== json_encode($alt) && meld_merker_schreiben($datei, json_encode($neu)) === '') {
         tb_log_gebremst('ansage_zustand', 'Der Zustand der Ansagen liess sich nicht nach ' . $datei
             . ' schreiben - eine anhaltende Lage koennte erneut angesagt werden.');
     }
@@ -6388,7 +6436,7 @@ function tb_gesund_lage()
     $token = tb_token_lesen() !== '';
     $alter = tb_alter();
     $st = tb_stand();
-    $aus = array('bereit' => $token || $alter >= 0, 'befunde' => array());
+    $aus = array('bereit' => tb_eingerichtet(), 'befunde' => array());
     if (!$aus['bereit']) {
         $aus['befunde'][] = gesund_b_einrichten(tb_t('EINST.L_TOKEN'));
         return $aus;
@@ -6521,6 +6569,19 @@ function tb_meld_nur_ansage(array $l, $cfg = null)
         $aus[] = $e;
     }
     return $aus;
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function tb_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = tb_paths()['datadir'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = tb_config();
+        $a = strtok($s, '|');
+        return array('block' => tb_meld_block($c), 'm' => tb_meld_block($c)['sperre_min'], 'a' => tb_ansage_regeln($c)['sperre_min'], 'ordner' => $d,
+            'ansage' => tb_ansage_anlass_sprache($a, $c) && ansage_hoerbar(tb_tts($c), tb_ansage_regeln($c), tb_ansage_k()));
+    });
 }
 
 /** Die Eintraege an SignalBot melden. Protokoll: eine Zeile, wenn gesendet oder gescheitert (nie der Text). */
